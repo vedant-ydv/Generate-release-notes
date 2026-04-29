@@ -1,0 +1,69 @@
+name: 🚀 Auto Release Notes
+
+on:
+  push:
+    branches:
+      - main
+  # Allow manual trigger from GitHub UI
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. v1.2.0). Leave blank to auto-generate."
+        required: false
+        default: ""
+
+permissions:
+  contents: write   # needed to create GitHub releases
+
+jobs:
+  generate-release-notes:
+    name: Generate & Publish Release Notes
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. Checkout with full history so we can diff against the last tag ──
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # full history required for git log / git describe
+
+      # ── 2. Set up Python ──────────────────────────────────────────────────
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # ── 3. Install dependencies ───────────────────────────────────────────
+      - name: Install dependencies
+        run: pip install requests
+
+      # ── 4. Determine release version ──────────────────────────────────────
+      - name: Determine release version
+        id: version
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            echo "RELEASE_VERSION=${{ github.event.inputs.version }}" >> $GITHUB_ENV
+          else
+            # Auto-version: vYYYY.MM.DD-<short sha>
+            SHORT_SHA=$(git rev-parse --short HEAD)
+            DATE=$(date -u +%Y.%m.%d)
+            echo "RELEASE_VERSION=v${DATE}-${SHORT_SHA}" >> $GITHUB_ENV
+          fi
+
+      # ── 5. Run the release notes generator ───────────────────────────────
+      - name: Generate release notes
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN:       ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY:  ${{ github.repository }}
+          GITHUB_REF_NAME:    ${{ github.ref_name }}
+          # RELEASE_VERSION is set in the previous step via $GITHUB_ENV
+        run: python scripts/generate_release_notes.py
+
+      # ── 6. Upload the markdown as a workflow artifact ─────────────────────
+      - name: Upload RELEASE_NOTES.md as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes-${{ env.RELEASE_VERSION }}
+          path: RELEASE_NOTES.md
+          retention-days: 90
